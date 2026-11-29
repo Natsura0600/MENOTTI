@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Contacto, LegalPage, titular } from "../_legal/Legal";
 import { MAX_FIJOS_TEL, MAX_TURNOS_DIA } from "@/lib/data";
 import { getSiteCached } from "@/lib/site";
+import { mpReady } from "@/lib/mp";
+import { money } from "@/lib/util";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Términos y condiciones", alternates: { canonical: "/terminos" } };
@@ -10,6 +12,7 @@ export default async function Terminos() {
   const { config: c } = await getSiteCached();
   const t = titular(c);
   const horas = c.cancelHours === 1 ? "1 hora" : `${c.cancelHours} horas`;
+  const sena = c.senaOn && mpReady && c.senaMonto > 0;
   return (
     <LegalPage title="Términos y condiciones">
       <p>
@@ -39,9 +42,24 @@ export default async function Terminos() {
       <h2>3. Precio y pago</h2>
       <ul>
         <li>El precio de cada turno es el que se muestra al reservar. Puede variar según la cancha y el horario.</li>
-        <li>El turno se paga en el complejo. La reserva online no cobra nada por adelantado.</li>
+        <li>{sena ? "Al reservar online se paga una seña (ver más abajo); el resto del turno se paga en el complejo." : "El turno se paga en el complejo. La reserva online no cobra nada por adelantado."}</li>
         <li>Las bebidas y otros consumos se pagan aparte, en el complejo.</li>
       </ul>
+
+      {sena && (
+        <>
+          <h3 style={{ margin: "18px 0 6px", fontSize: 17 }}>Seña</h3>
+          <ul>
+            <li>Para reservar online se paga una seña de <b>{money(c.senaMonto)}</b> con Mercado Pago. La reserva queda confirmada cuando Mercado Pago aprueba el pago.</li>
+            <li>Mientras pagás, el horario queda guardado para vos durante 10 minutos. Si el pago no se aprueba en ese tiempo, el horario se libera y no se te cobra nada.</li>
+            <li>La seña se descuenta del precio del turno: el resto se paga en el complejo.</li>
+            <li><b>La seña no se devuelve</b> si cancelás el turno, aunque sea con anticipación, ni si no venís.</li>
+            <li>Si el complejo suspende o cancela el turno (por ejemplo, por lluvia o mantenimiento), se te devuelve la seña completa por Mercado Pago.</li>
+            <li>Si el pago se aprueba cuando el horario ya lo tomó otra persona, se te devuelve la seña automáticamente.</li>
+            {c.fijosWeb && <li>En los turnos fijos, la seña se paga una sola vez, al sacarlo, y se descuenta del primer turno.</li>}
+          </ul>
+        </>
+      )}
 
       <h2>4. Cancelaciones</h2>
       <ul>

@@ -231,3 +231,12 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--g
 .cnt.db { border-color: var(--amber); }
 .cnt.db > span:first-child { color: var(--amber); }
 .tot .sub { font-size: 14px; color: var(--mut); padding-top: 0; }
+
+/* seña */
+.sena-box { background: #0e2f1b; border: 1px solid var(--g); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; font-size: 14px; }
+.sena-box b { display: block; font-size: 16px; margin-bottom: 2px; }
+.sena-box span { color: #cfe9d8; }
+
+/* panel: reserva esperando la seña */
+.slot.pend { background: #2b2408; border: 2px dashed var(--amber); }
+.slot.pend span { color: var(--txt); font-weight: 600; }

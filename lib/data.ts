@@ -1,7 +1,7 @@
 import { bust, bustAll, cached, TAG } from "./cache";
 import { kv } from "./kv";
 import { addDays, dayOfWeek, minutesUntil, todayStr } from "./time";
-import { TIPOS, type Booking, type Caja, type Config, type Court, type Fijo, type Item, type LastBooking, type Product, type Reserva, type Tipo } from "./types";
+import { TIPOS, type Booking, type Caja, type Config, type Court, type Fijo, type Item, type LastBooking, type Product, type Reserva, type Sena, type Tipo } from "./types";
 
 // ---------- valores iniciales (después se cambian desde el panel) ----------
 export const DEFAULT_CONFIG: Config = {
@@ -29,6 +29,8 @@ export const DEFAULT_CONFIG: Config = {
   cancelHours: 3,
   open: true,
   fijosWeb: true,
+  senaOn: false,
+  senaMonto: 20000,
   logoV: 0,
   coverV: 0,
   photos: [],
@@ -57,7 +59,7 @@ export function newId(prefix: string) {
 }
 /** El id de una reserva lleva su fecha (r_20261118_xxxx): así se la encuentra sin guardar un índice aparte */
 const reservaId = (date: string) => `r_${date.replace(/-/g, "")}_${newId("x").slice(2, 14)}`;
-function dateOfId(id: string): string | null {
+export function dateOfId(id: string): string | null {
   const m = /^r_(\d{4})(\d{2})(\d{2})_/.exec(id);
   return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
 }
@@ -152,13 +154,18 @@ const dayRaw = (date: string, hasFijos: boolean) => cached(["day", date, hasFijo
 export async function dayBookings(date: string, courts: Court[], nightFrom: number, fresh = false): Promise<Booking[]> {
   const fijos = await (fresh ? getFijosFresh() : getFijos());
   const { res, skips } = await (fresh ? dayRawFresh(date, fijos.length > 0) : dayRaw(date, fijos.length > 0));
-  const out: Booking[] = res.map((r) => ({ id: r.id, courtId: r.courtId, start: r.start, dur: r.dur, name: r.name, phone: r.phone, origin: r.origin, price: r.price }));
+  const now = Date.now();
+  const out: Booking[] = res
+    // una reserva que esperaba el pago de la seña y no se pagó a tiempo ya no ocupa el horario
+    .filter((r) => !r.pending || r.pending.until > now)
+    .map((r) => ({ id: r.id, courtId: r.courtId, start: r.start, dur: r.dur, name: r.name, phone: r.phone, origin: r.origin, price: r.price, pendingUntil: r.pending?.until, sena: r.sena }));
   const dow = dayOfWeek(date);
   for (const f of fijos) {
     if (f.dow !== dow || date < f.since || skips.includes(f.id)) continue;
     const c = courts.find((x) => x.id === f.courtId);
     if (!c) continue;
-    out.push({ id: f.id, courtId: f.courtId, start: f.start, dur: f.dur, name: f.name, phone: f.phone, origin: "fijo", price: f.block ? 0 : priceOf(c, f.start, nightFrom), habitual: f.block ? undefined : f.items, web: f.web, block: f.block });
+    const sena = f.senaFirst && f.senaFirst.date === date ? { amount: f.senaFirst.amount, status: f.senaFirst.status, paymentId: f.senaFirst.paymentId } : undefined;
+    out.push({ id: f.id, courtId: f.courtId, start: f.start, dur: f.dur, name: f.name, phone: f.phone, origin: "fijo", price: f.block ? 0 : priceOf(c, f.start, nightFrom), habitual: f.block ? undefined : f.items, web: f.web, block: f.block, sena });
   }
   return out.sort((a, b) => a.start - b.start);
 }
@@ -179,7 +186,17 @@ async function withLock<T>(date: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-type NewReserva = { courtId?: string; tipo?: Tipo; date: string; start: number; name: string; phone: string; origin: Reserva["origin"] };
+type NewReserva = {
+  courtId?: string;
+  tipo?: Tipo;
+  date: string;
+  start: number;
+  name: string;
+  phone: string;
+  origin: Reserva["origin"];
+  /** reserva web que queda esperando el pago de la seña */
+  hold?: { until: number; repeat?: boolean; amount: number };
+};
 
 /**
  * Crea una reserva. Desde la web se pide por tamaño de cancha (tipo) y el sistema
@@ -197,6 +214,11 @@ export async function createReserva(input: NewReserva, staff = false): Promise<R
   if (!candidates.length) throw new BookingError("La cancha no existe.");
 
   return withLock(input.date, async () => {
+    // de paso se limpian las reservas que esperaban seña y vencieron
+    const raw = await kv.hgetall<Reserva>(K.day(input.date));
+    const vencidas = Object.values(raw).filter((x) => x.pending && x.pending.until < Date.now() && x.sena?.status !== "pagada");
+    for (const v of vencidas) await kv.hdel(K.day(input.date), v.id);
+    if (vencidas.length) bust(TAG.day(input.date));
     const bookings = await dayBookings(input.date, courts, config.nightFrom, true);
     if (!staff && input.phone && bookings.filter((b) => b.phone === input.phone).length >= MAX_TURNOS_DIA) {
       throw new BookingError("Ya tenés 2 turnos ese día. Para reservar más escribinos por WhatsApp.");
@@ -216,9 +238,15 @@ export async function createReserva(input: NewReserva, staff = false): Promise<R
       token: newToken(),
       createdAt: Date.now(),
     };
+    if (input.hold) {
+      r.pending = { until: input.hold.until, repeat: input.hold.repeat || undefined };
+      r.sena = { amount: input.hold.amount, status: "pendiente" };
+    }
     await kv.hset(K.day(r.date), r.id, r);
     bust(TAG.day(r.date));
-    await touch(r.origin === "web" ? { name: r.name, date: r.date, start: r.start, at: Date.now() } : undefined);
+    // las que esperan seña avisan recién cuando se pagan
+    if (input.hold) await touch();
+    else await touch(r.origin === "web" ? { name: r.name, date: r.date, start: r.start, at: Date.now() } : undefined);
     return r;
   });
 }
@@ -256,7 +284,13 @@ export async function cancelReserva(date: string, id: string, known?: Reserva) {
  * Crea un turno fijo. Desde el panel (web=false) lo carga el complejo; desde la web (web=true) lo saca el cliente,
  * con las mismas reglas que una reserva común más algunas propias, y sin mostrarle datos de otros clientes.
  */
-export async function addFijo(input: { courtId: string; date: string; start: number; name: string; phone: string; block?: boolean }, web = false) {
+type FijoOpts = {
+  dry?: boolean; // solo verificar que se puede (antes de cobrar la seña)
+  exclude?: string; // reserva que se convierte en este fijo (no cuenta como choque)
+  token?: string; // usar este código para el cliente (el de su reserva con seña)
+  senaFirst?: Fijo["senaFirst"];
+};
+export async function addFijo(input: { courtId: string; date: string; start: number; name: string; phone: string; block?: boolean }, web = false, opts: FijoOpts = {}) {
   const { config, courts } = await getSiteFresh();
   const c = courts.find((x) => x.id === input.courtId && (!web || x.active));
   if (!c) throw new BookingError("La cancha no existe.");
@@ -282,7 +316,7 @@ export async function addFijo(input: { courtId: string; date: string; start: num
     }
     for (let w = 0; w * 7 <= config.daysAhead + 7; w++) {
       const d = addDays(input.date, w * 7);
-      const res = Object.values(await kv.hgetall<Reserva>(K.day(d)));
+      const res = Object.values(await kv.hgetall<Reserva>(K.day(d))).filter((r) => r.id !== opts.exclude && !(r.pending && r.pending.until < Date.now()));
       const clash = res.find((r) => ids.has(r.courtId) && r.start < input.start + c.dur && input.start < r.start + r.dur);
       const fecha = d.split("-").reverse().slice(0, 2).join("/");
       if (clash) {
@@ -296,7 +330,8 @@ export async function addFijo(input: { courtId: string; date: string; start: num
       }
     }
     const f: Fijo = { id: newId("f"), courtId: c.id, dow, start: input.start, dur: c.dur, name: input.name, phone: input.phone, since: input.date };
-    if (web) Object.assign(f, { web: true, token: newToken() });
+    if (opts.dry) return f;
+    if (web) Object.assign(f, { web: true, token: opts.token ?? newToken() }, opts.senaFirst ? { senaFirst: opts.senaFirst } : {});
     else if (input.block) Object.assign(f, { block: true, phone: "" });
     await saveFijos([...fijos, f]);
     // los días que ya estaban en caché pasan a tener este turno
@@ -392,4 +427,113 @@ export async function wipe(scope: "turnos" | "todo") {
   for (let i = 0; i < all.length; i += 200) await kv.del(...all.slice(i, i + 200));
   bustAll();
   return found.length;
+}
+
+// ---------- seña con Mercado Pago ----------
+/** Una reserva con seña que se convirtió en turno fijo: de su id al id del fijo (para el link del cliente) */
+const K_FX = (rid: string) => `fx:${rid}`;
+export const fijoDeReserva = (rid: string) => kv.get<string>(K_FX(rid));
+/** Cada pago de MP se procesa una sola vez (así un aviso repetido nunca confirma ni devuelve dos veces) */
+const K_PAGO = (pid: string) => `pago:${pid}`;
+/** Reserva cuya seña se devolvió porque ya no existía cuando llegó el pago */
+const K_DEV = (rid: string) => `dev:${rid}`;
+const NOVENTA_DIAS = 60 * 60 * 24 * 90;
+export const pagoProcesado = async (pid: string) => !!(await kv.get(K_PAGO(pid)));
+export async function registrarPagoDevuelto(pid: string, rid: string) {
+  await Promise.all([kv.set(K_PAGO(pid), rid, { ex: NOVENTA_DIAS }), kv.set(K_DEV(rid), pid, { ex: 60 * 60 * 24 * 30 })]);
+}
+export const senaDevueltaSinReserva = async (rid: string) => !!(await kv.get(K_DEV(rid)));
+
+export type SenaResult = "ok" | "ya" | "conflicto" | "no-existe" | "no-valido";
+
+/**
+ * Confirma una reserva cuando Mercado Pago aprobó la seña. Se llama desde el aviso de MP y desde la página
+ * a la que vuelve el cliente; las dos consultan el pago a MP antes, así que no importa cuál llegue primero.
+ * Si el horario se liberó (pagó tarde) y alguien más lo tomó, devuelve "conflicto" para que se reintegre el pago.
+ */
+export async function confirmSena(rid: string, pay: { id: string; amount: number; currency: string; status: string }): Promise<SenaResult> {
+  const date = dateOfId(rid);
+  if (!date) return "no-existe";
+  if (await pagoProcesado(pay.id)) return "ya";
+  const r = await kv.hget<Reserva>(K.day(date), rid);
+  if (!r) return (await fijoDeReserva(rid)) ? "ya" : "no-existe";
+  if (!r.sena || r.sena.status !== "pendiente") return "ya";
+  if (pay.status !== "approved" || pay.currency !== "ARS" || Math.round(pay.amount) !== Math.round(r.sena.amount)) return "no-valido";
+  const { config, courts } = await getSiteFresh();
+  const paid: Sena = { amount: r.sena.amount, status: "pagada", paymentId: pay.id };
+
+  // turno fijo: se crea el fijo (con el mismo código del cliente) y la reserva provisoria se borra
+  if (r.pending?.repeat) {
+    try {
+      const f = await addFijo({ courtId: r.courtId, date: r.date, start: r.start, name: r.name, phone: r.phone }, true, { exclude: r.id, token: r.token, senaFirst: { ...paid, date: r.date } });
+      await Promise.all([kv.hdel(K.day(date), rid), kv.set(K_FX(rid), f.id, { ex: 60 * 60 * 24 * 60 }), kv.set(K_PAGO(pay.id), rid, { ex: NOVENTA_DIAS })]);
+      bust(TAG.day(date));
+      await touch({ name: r.name, date: r.date, start: r.start, at: Date.now() });
+      return "ok";
+    } catch (e) {
+      if (e instanceof BookingError) {
+        // queda como provisoria (con el pago anotado) hasta que se devuelva: ahí se borra
+        await Promise.all([kv.hset(K.day(date), rid, { ...r, sena: paid }), kv.set(K_PAGO(pay.id), rid, { ex: NOVENTA_DIAS })]);
+        bust(TAG.day(date));
+        return "conflicto";
+      }
+      throw e;
+    }
+  }
+
+  return withLock(date, async () => {
+    const cur = await kv.hget<Reserva>(K.day(date), rid);
+    if (!cur || !cur.sena || cur.sena.status !== "pendiente") return "ya" as const;
+    const c = courts.find((k) => k.id === cur.courtId);
+    // pagó después de que venció: solo vale si nadie tomó el horario mientras tanto
+    if (cur.pending && cur.pending.until < Date.now() && c) {
+      const others = (await dayBookings(date, courts, config.nightFrom, true)).filter((b) => b.id !== rid);
+      if (isBusy(others, conflictIds(c, courts), cur.start, cur.dur)) {
+        // queda como provisoria vencida (no ocupa el horario) con el pago anotado, hasta que se devuelva
+        await Promise.all([kv.hset(K.day(date), rid, { ...cur, sena: paid }), kv.set(K_PAGO(pay.id), rid, { ex: NOVENTA_DIAS })]);
+        bust(TAG.day(date));
+        return "conflicto" as const;
+      }
+    }
+    await Promise.all([kv.hset(K.day(date), rid, { ...cur, pending: undefined, sena: paid }), kv.set(K_PAGO(pay.id), rid, { ex: NOVENTA_DIAS })]);
+    bust(TAG.day(date));
+    await touch({ name: cur.name, date: cur.date, start: cur.start, at: Date.now() });
+    return "ok" as const;
+  });
+}
+
+/** Marca una seña como devuelta (la devolución en sí la hace Mercado Pago). Para reservas o para el primer turno de un fijo. */
+export async function marcarSenaDevuelta(id: string, date: string) {
+  if (id.startsWith("f_")) {
+    const fijos = await getFijosFresh();
+    const f = fijos.find((x) => x.id === id);
+    if (!f?.senaFirst) return false;
+    await saveFijos(fijos.map((x) => (x.id === id ? { ...x, senaFirst: { ...f.senaFirst!, status: "devuelta" as const } } : x)));
+    bust(TAG.day(f.senaFirst.date));
+    await touch();
+    return true;
+  }
+  const r = await kv.hget<Reserva>(K.day(date), id);
+  if (!r?.sena) return false;
+  const sena = { ...r.sena, status: "devuelta" as const };
+  // si era provisoria (pagó tarde y el horario estaba tomado) deja de ocupar el horario ya mismo;
+  // se conserva un rato para que el cliente vea en su página que se le devolvió
+  if (r.pending) await kv.hset(K.day(date), id, { ...r, pending: { ...r.pending, until: 0 }, sena });
+  else await kv.hset(K.day(date), id, { ...r, sena });
+  bust(TAG.day(date));
+  await touch();
+  return true;
+}
+
+/** Busca la seña pagada de una reserva o de un fijo, para devolverla */
+export async function senaDe(id: string, date: string): Promise<Sena | null> {
+  if (id.startsWith("f_")) return (await getFijosFresh()).find((f) => f.id === id)?.senaFirst ?? null;
+  return (await kv.hget<Reserva>(K.day(date), id))?.sena ?? null;
+}
+
+/** Guarda el link de pago de una reserva que espera la seña (para el botón "Pagar ahora") */
+export async function setPendingPay(r: Reserva, pay: string) {
+  if (!r.pending) return;
+  await kv.hset(K.day(r.date), r.id, { ...r, pending: { ...r.pending, pay } });
+  bust(TAG.day(r.date));
 }

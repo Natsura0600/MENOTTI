@@ -14,16 +14,17 @@ export function cajaOf(b: Booking, map: Record<string, Caja>): Caja {
 export const paidOf = (i: Item, c: Pick<Caja, "drinksPaid">) => Math.min(i.qty, i.paid ?? (c.drinksPaid ? i.qty : 0));
 
 /** Cuentas de un turno: la cancha se reparte entre los jugadores cargados; cada bebida se cobra por separado */
-export function totals(price: number, c: Caja) {
+export function totals(price: number, c: Caja, sena = 0) {
   const drinks = c.items.reduce((s, i) => s + i.price * i.qty, 0);
   const drinksPaidAmt = c.items.reduce((s, i) => s + i.price * paidOf(i, c), 0);
   const owedUnits = c.items.reduce((s, i) => s + (i.qty - paidOf(i, c)), 0);
   const n = c.players.length;
   const paidN = c.players.filter((p) => p.paid).length;
-  const courtPaid = n ? Math.round((price * paidN) / n) : 0;
+  // la seña pagada por Mercado Pago ya es parte de la cancha; lo que pagan los jugadores cubre el resto
+  const courtPaid = Math.min(price, sena + (n ? Math.round((Math.max(0, price - sena) * paidN) / n) : 0));
   const cobrado = courtPaid + drinksPaidAmt;
   const total = price + drinks;
-  return { drinks, drinksPaidAmt, owedUnits, total, cobrado, falta: Math.max(0, total - cobrado), n, paidN, units: c.items.reduce((s, i) => s + i.qty, 0) };
+  return { drinks, drinksPaidAmt, owedUnits, total, sena, cobrado, falta: Math.max(0, total - cobrado), n, paidN, units: c.items.reduce((s, i) => s + i.qty, 0) };
 }
 
 /** Bebidas y pagos dentro de un turno (lo usan el dueño y el empleado) */
@@ -48,8 +49,10 @@ export function TurnoCaja({ b, court, date, initial, saved, products, onSaved }:
   const qtyOf = (id: string) => (pagas[id] ?? 0) + (deben[id] ?? 0);
   const items: Item[] = rows.filter((r) => qtyOf(r.id) > 0).map((r) => ({ ...r, qty: qtyOf(r.id), paid: pagas[r.id] ?? 0 }));
   const drinksPaid = items.length > 0 && items.every((i) => i.paid === i.qty);
-  const t = totals(b.price, { items, players, drinksPaid, note });
-  const perHead = t.n ? Math.round(b.price / t.n) : 0;
+  const senaPaga = b.sena?.status === "pagada" ? b.sena.amount : 0;
+  const t = totals(b.price, { items, players, drinksPaid, note }, senaPaga);
+  // con seña, los jugadores dividen solo lo que resta
+  const perHead = t.n ? Math.round(Math.max(0, b.price - senaPaga) / t.n) : 0;
   const touch = () => setDirty(true);
 
   const bump = (set: typeof setPagas, id: string, d: number) => {
@@ -164,6 +167,7 @@ export function TurnoCaja({ b, court, date, initial, saved, products, onSaved }:
 
       <div className="tot">
         {b.price > 0 && <div><span>Cancha</span><b>{money(b.price)}</b></div>}
+        {senaPaga > 0 && <div className="sub"><span>· seña pagada (Mercado Pago)</span><b style={{ color: "var(--g)" }}>{money(senaPaga)}</b></div>}
         {t.drinks > 0 && <div><span>Bebidas ({t.units})</span><b>{money(t.drinks)}</b></div>}
         {t.owedUnits > 0 && <div className="sub"><span>· deben {t.owedUnits} {t.owedUnits === 1 ? "bebida" : "bebidas"}</span><b style={{ color: "var(--amber)" }}>{money(t.drinks - t.drinksPaidAmt)}</b></div>}
         {t.total > 0 && <div className="big"><span>Total</span><b>{money(t.total)}</b></div>}

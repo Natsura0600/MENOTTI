@@ -8,9 +8,9 @@ import InstallApp from "./InstallApp";
 import Notif from "./Notif";
 
 type Tab = "turnos" | "caja" | "canchas" | "web" | "ajustes";
-type Props = { initialConfig: Config; initialCourts: Court[]; initialProducts: Product[]; today: string; initialDate: string; role: Role; hasStaff: boolean; vapidKey: string };
+type Props = { initialConfig: Config; initialCourts: Court[]; initialProducts: Product[]; today: string; initialDate: string; role: Role; hasStaff: boolean; vapidKey: string; mpReady: boolean };
 
-export default function Panel({ initialConfig, initialCourts, initialProducts, today, initialDate, role, hasStaff, vapidKey }: Props) {
+export default function Panel({ initialConfig, initialCourts, initialProducts, today, initialDate, role, hasStaff, vapidKey, mpReady }: Props) {
   const admin = role === "admin";
   const tabs: Tab[] = admin ? ["turnos", "caja", "canchas", "web", "ajustes"] : ["turnos"];
   const [tab, setTab] = useState<Tab>("turnos");
@@ -47,7 +47,7 @@ export default function Panel({ initialConfig, initialCourts, initialProducts, t
         {tab === "caja" && <Productos products={products} onSaved={(p) => { setProducts(p); say("Productos guardados ✓"); }} />}
         {tab === "canchas" && <Canchas courts={courts} onSaved={(c) => { setCourts(c); say("Canchas guardadas ✓"); }} />}
         {tab === "web" && <Web config={config} onSaved={(c) => { setConfig(c); say("Cambios guardados ✓"); }} />}
-        {tab === "ajustes" && <Ajustes config={config} hasStaff={hasStaff} onSaved={(c) => { setConfig(c); say("Cambios guardados ✓"); }} say={say} />}
+        {tab === "ajustes" && <Ajustes config={config} hasStaff={hasStaff} mpReady={mpReady} onSaved={(c) => { setConfig(c); say("Cambios guardados ✓"); }} say={say} />}
       </main>
       {toast && <div className="toast">{toast}</div>}
     </>
@@ -135,7 +135,7 @@ function Agenda({ today, initialDate, say, admin, products, vapidKey }: AgendaPr
   // Resumen de caja del día (solo lo ve el dueño)
   const day = real.reduce(
     (acc, b) => {
-      const t = totals(b.price, cajaOf(b, cajaMap));
+      const t = totals(b.price, cajaOf(b, cajaMap), senaPaga(b));
       return { drinks: acc.drinks + t.drinks, cobrado: acc.cobrado + t.cobrado, falta: acc.falta + t.falta };
     },
     { drinks: 0, cobrado: 0, falta: 0 },
@@ -185,12 +185,12 @@ function Agenda({ today, initialDate, say, admin, products, vapidKey }: AgendaPr
               {slotsOf(c).map((t) => {
                 const b = bookings.find((x) => x.courtId === c.id && x.start < t + c.dur && t < x.start + x.dur);
                 const sh = !b ? sharedBusy(c, t) : undefined;
-                const cls = b ? (b.block ? "bloqueo" : b.origin) : sh ? "shared" : "";
+                const cls = b ? (b.block ? "bloqueo" : b.pendingUntil ? "pend" : b.origin) : sh ? "shared" : "";
                 return (
                   <button key={t} className={"slot " + cls} disabled={!!sh} onClick={() => setSel({ court: c, start: t, booking: b })}>
                     <b>{hm(t)}</b>
-                    <span>{b ? (b.block ? "🚫🔁 " : b.origin === "web" ? "🌐 " : b.origin === "fijo" ? "📌 " : b.origin === "bloqueo" ? "🚫 " : "") + b.name : sh ? "Ocupada (cancha compartida)" : "Libre"}</span>
-                    {b && b.origin !== "bloqueo" && !b.block && <CajaMark b={b} map={cajaMap} />}
+                    <span>{b ? (b.block ? "🚫🔁 " : b.pendingUntil ? "⏳ " : b.sena?.status === "pagada" ? "💳 " : b.origin === "web" ? "🌐 " : b.origin === "fijo" ? "📌 " : b.origin === "bloqueo" ? "🚫 " : "") + b.name : sh ? "Ocupada (cancha compartida)" : "Libre"}</span>
+                    {b?.pendingUntil ? <small className="cajamark">Esperando seña</small> : b && b.origin !== "bloqueo" && !b.block && <CajaMark b={b} map={cajaMap} />}
                   </button>
                 );
               })}
@@ -201,6 +201,7 @@ function Agenda({ today, initialDate, say, admin, products, vapidKey }: AgendaPr
       {sel && (
         <SlotModal
           sel={sel}
+          admin={admin}
           date={date}
           products={products}
           cajaMap={cajaMap}
@@ -224,7 +225,7 @@ function Agenda({ today, initialDate, say, admin, products, vapidKey }: AgendaPr
 /** Marca chica en la agenda: cuántas bebidas lleva el turno y si ya está todo pago */
 function CajaMark({ b, map }: { b: Booking; map: Record<string, Caja> }) {
   const c = cajaOf(b, map);
-  const t = totals(b.price, c);
+  const t = totals(b.price, c, senaPaga(b));
   if (!t.units && !t.n) return null;
   const paid = t.total > 0 ? t.falta === 0 : t.n > 0 && t.paidN === t.n;
   return (
@@ -235,9 +236,9 @@ function CajaMark({ b, map }: { b: Booking; map: Record<string, Caja> }) {
   );
 }
 
-type SlotModalProps = { sel: Sel; date: string; products: Product[]; cajaMap: Record<string, Caja>; onCaja: (id: string, c: Caja, msg: string) => void; onClose: () => void; onDone: (m: string) => void };
+type SlotModalProps = { sel: Sel; admin: boolean; date: string; products: Product[]; cajaMap: Record<string, Caja>; onCaja: (id: string, c: Caja, msg: string) => void; onClose: () => void; onDone: (m: string) => void };
 
-function SlotModal({ sel, date, products, cajaMap, onCaja, onClose, onDone }: SlotModalProps) {
+function SlotModal({ sel, admin, date, products, cajaMap, onCaja, onClose, onDone }: SlotModalProps) {
   const { court, start, booking: b } = sel;
   const [type, setType] = useState<"manual" | "fijo" | "bloqueo">("manual");
   const [weekly, setWeekly] = useState(false); // bloqueo que se repite todas las semanas
@@ -277,15 +278,33 @@ function SlotModal({ sel, date, products, cajaMap, onCaja, onClose, onDone }: Sl
               <div className="mut small">
                 {b.block ? `Bloqueo semanal: todos los ${DOW_NAMES[dayOfWeek(date)]}` : b.origin === "web" ? "Reservó por la web" : b.origin === "fijo" ? `Turno fijo todos los ${DOW_NAMES[dayOfWeek(date)]}${b.web ? " · lo sacó por la web" : ""}` : b.origin === "bloqueo" ? "Horario bloqueado" : "Cargado a mano"}
                 {b.price > 0 && ` · ${money(b.price)}`}
+                {b.pendingUntil ? ` · esperando que pague la seña (hasta las ${new Date(b.pendingUntil).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Buenos_Aires" })})` : ""}
               </div>
               {b.phone && <div style={{ marginTop: 6 }}>📞 {b.phone}</div>}
+              {b.sena && b.sena.status !== "pendiente" && (
+                <div style={{ marginTop: 6 }}>
+                  💳 Seña {b.sena.status === "pagada" ? "pagada" : "devuelta"}: <b>{money(b.sena.amount)}</b> por Mercado Pago{b.sena.paymentId ? ` (operación ${b.sena.paymentId})` : ""}
+                </div>
+              )}
             </div>
             {b.phone && (
               <a className="btn full" target="_blank" rel="noopener" href={waLink(b.phone, `Hola ${b.name.split(" ")[0]}! Te escribimos de M10 por tu turno del ${fmtLong(date)} a las ${hm(b.start)}.`)}>
                 📲 Escribirle por WhatsApp
               </a>
             )}
-            {b.origin !== "bloqueo" && !b.block && (
+            {admin && b.sena?.status === "pagada" && b.sena.paymentId && (
+              <button
+                className="btn ghost full"
+                disabled={busy}
+                onClick={() =>
+                  confirm(`¿Devolverle la seña de ${money(b.sena!.amount)} por Mercado Pago? Usalo si el complejo suspende el turno. No se puede deshacer.`) &&
+                  run(() => api("/api/panel/sena", "POST", { id: b.id, date }), "Seña devuelta ✓")
+                }
+              >
+                ↩️ Devolver seña
+              </button>
+            )}
+            {!b.pendingUntil && b.origin !== "bloqueo" && !b.block && (
               <TurnoCaja key={b.id} b={b} court={court} date={date} initial={cajaOf(b, cajaMap)} saved={!!cajaMap[b.id]} products={products} onSaved={(c, m) => onCaja(b.id, c, m)} />
             )}
             {b.origin === "fijo" ? (
@@ -296,7 +315,7 @@ function SlotModal({ sel, date, products, cajaMap, onCaja, onClose, onDone }: Sl
                 </button>
               </>
             ) : (
-              <button className="btn danger full" disabled={busy} onClick={() => confirm(b.origin === "bloqueo" ? "¿Desbloquear este horario?" : `¿Cancelar el turno de ${b.name}?`) && run(() => api("/api/panel/turnos", "DELETE", { id: b.id, date }), b.origin === "bloqueo" ? "Horario desbloqueado" : "Turno cancelado")}>
+              <button className="btn danger full" disabled={busy} onClick={() => confirm(b.origin === "bloqueo" ? "¿Desbloquear este horario?" : `¿Cancelar el turno de ${b.name}?${b.sena?.status === "pagada" ? `\n\nTiene una seña pagada de ${money(b.sena.amount)}. Si se la querés devolver, cerrá esto y tocá primero "Devolver seña".` : ""}`) && run(() => api("/api/panel/turnos", "DELETE", { id: b.id, date }), b.origin === "bloqueo" ? "Horario desbloqueado" : "Turno cancelado")}>
                 {b.origin === "bloqueo" ? "Desbloquear" : "Cancelar turno"}
               </button>
             )}
@@ -630,7 +649,7 @@ function shrink(file: File, max: number, quality = 0.82): Promise<string> {
 }
 
 // ======================= AJUSTES =======================
-function Ajustes({ config, hasStaff: initialStaff, onSaved, say }: { config: Config; hasStaff: boolean; onSaved: (c: Config) => void; say: (m: string) => void }) {
+function Ajustes({ config, hasStaff: initialStaff, mpReady, onSaved, say }: { config: Config; hasStaff: boolean; mpReady: boolean; onSaved: (c: Config) => void; say: (m: string) => void }) {
   const [hasStaff, setHasStaff] = useState(initialStaff);
   const [wipePw, setWipePw] = useState("");
   async function maint(action: "recargar" | "turnos" | "todo") {
@@ -668,7 +687,7 @@ function Ajustes({ config, hasStaff: initialStaff, onSaved, say }: { config: Con
     setBusy(true);
     setErr("");
     try {
-      const r = await api<{ config: Config }>("/api/panel/config", "PUT", { open: f.open, fijosWeb: f.fijosWeb, daysAhead: f.daysAhead, cancelHours: f.cancelHours, bookingNote: f.bookingNote, nightFrom: nf });
+      const r = await api<{ config: Config }>("/api/panel/config", "PUT", { open: f.open, fijosWeb: f.fijosWeb, senaOn: f.senaOn, senaMonto: f.senaMonto, daysAhead: f.daysAhead, cancelHours: f.cancelHours, bookingNote: f.bookingNote, nightFrom: nf });
       onSaved(r.config);
     } catch (e) {
       setErr(errMsg(e));
@@ -702,6 +721,25 @@ function Ajustes({ config, hasStaff: initialStaff, onSaved, say }: { config: Con
         <p className="hint" style={{ marginBottom: 16 }}>
           El cliente puede elegir "Todas las semanas" al reservar. Cada teléfono puede tener hasta 2. Los ves en la agenda como turno fijo.
         </p>
+        <label className="switch" style={{ marginBottom: 6 }}>
+          <input type="checkbox" checked={f.senaOn} disabled={!mpReady} onChange={(e) => setF({ ...f, senaOn: e.target.checked })} />
+          Pedir seña con Mercado Pago
+        </label>
+        {mpReady ? (
+          <>
+            <p className="hint" style={{ marginBottom: 10 }}>
+              Para reservar online hay que pagar la seña. El horario se guarda 10 minutos mientras pagan. La seña no se devuelve si el cliente cancela; si el complejo suspende un turno, la devolvés desde el turno.
+            </p>
+            {f.senaOn && (
+              <div className="field" style={{ maxWidth: 220 }}>
+                <label>Monto de la seña</label>
+                <input type="number" inputMode="numeric" value={f.senaMonto || ""} onChange={(e) => setF({ ...f, senaMonto: Number(e.target.value) })} />
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="hint" style={{ marginBottom: 16 }}>Falta conectar la cuenta de Mercado Pago del complejo (lo configura quien administra el sitio).</p>
+        )}
         <div className="g2">
           <div className="field">
             <label>Días para reservar</label>
@@ -759,4 +797,9 @@ function Ajustes({ config, hasStaff: initialStaff, onSaved, say }: { config: Con
       </div>
     </div>
   );
+}
+
+/** Seña ya pagada de un turno (cuenta como cobrado en la caja) */
+function senaPaga(b: Booking) {
+  return b.sena?.status === "pagada" ? b.sena.amount : 0;
 }

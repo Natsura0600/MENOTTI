@@ -34,6 +34,8 @@ export async function PUT(req: Request) {
       cancelHours: has("cancelHours") ? int(b.cancelHours, 0, 72, cur.cancelHours) : cur.cancelHours,
       open: has("open") ? !!b.open : cur.open,
       fijosWeb: has("fijosWeb") ? !!b.fijosWeb : cur.fijosWeb,
+      senaOn: has("senaOn") ? !!b.senaOn : cur.senaOn,
+      senaMonto: has("senaMonto") ? int(b.senaMonto, 100, 10000000, cur.senaMonto) : cur.senaMonto,
       // de las fotos solo se puede cambiar el texto y el orden; subir y borrar va por /api/panel/imagen
       photos: Array.isArray(b.photos)
         ? (b.photos as Record<string, unknown>[]).flatMap((p) => {

@@ -4,6 +4,7 @@ import Booking from "./Booking";
 import { buildJsonLd, getSiteCached } from "@/lib/site";
 import { todayStr } from "@/lib/time";
 import { waLink } from "@/lib/util";
+import { mpReady } from "@/lib/mp";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { alternates: { canonical: "/" } };
@@ -49,7 +50,7 @@ export default async function Home() {
       <main className="wrap">
         <section className="sec" id="reservar" style={{ scrollMarginTop: 70 }}>
           <h2 className="title">Reservá tu cancha</h2>
-          <Booking courts={canchas} today={todayStr()} daysAhead={config.daysAhead} open={config.open} fijosWeb={config.fijosWeb} wa={wa} />
+          <Booking courts={canchas} today={todayStr()} daysAhead={config.daysAhead} open={config.open} fijosWeb={config.fijosWeb} sena={config.senaOn && mpReady ? config.senaMonto : 0} wa={wa} />
         </section>
 
         {photos.length > 0 && (

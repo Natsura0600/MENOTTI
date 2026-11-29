@@ -8,7 +8,7 @@ type Slot = { start: number; dur: number; price: number; free: boolean };
 /** Lo que el celular recuerda de cada reserva. Los turnos fijos guardan día de la semana y desde cuándo. */
 type Mine = { id: string; token: string; label: string; date?: string; start?: number; courtId?: string; dow?: number; since?: string };
 
-export default function Booking({ courts, today, daysAhead, open, fijosWeb, wa }: { courts: CourtInfo[]; today: string; daysAhead: number; open: boolean; fijosWeb: boolean; wa: string }) {
+export default function Booking({ courts, today, daysAhead, open, fijosWeb, sena, wa }: { courts: CourtInfo[]; today: string; daysAhead: number; open: boolean; fijosWeb: boolean; sena: number; wa: string }) {
   const [courtId, setCourtId] = useState<string | null>(courts.length === 1 ? courts[0].id : null);
   const court = courts.find((c) => c.id === courtId) ?? null;
   const [date, setDate] = useState(today);
@@ -38,9 +38,9 @@ export default function Booking({ courts, today, daysAhead, open, fijosWeb, wa }
       } catch {}
       if (!Array.isArray(saved) || saved.length === 0) return alive && setMine([]);
       try {
-        const { ids } = await api<{ ids: string[] }>("/api/reservas/vigentes", "POST", { items: saved.map(({ id, token }) => ({ id, token })) });
-        const ok = saved.filter((m) => ids.includes(m.id));
-        if (ok.length !== saved.length) localStorage.setItem("m10_mine", JSON.stringify(ok));
+        const { ids, moved = {} } = await api<{ ids: string[]; moved?: Record<string, string> }>("/api/reservas/vigentes", "POST", { items: saved.map(({ id, token }) => ({ id, token })) });
+        const ok = saved.map((m) => (moved[m.id] ? { ...m, id: moved[m.id] } : m)).filter((m) => ids.includes(m.id));
+        if (ok.length !== saved.length || Object.keys(moved).length) localStorage.setItem("m10_mine", JSON.stringify(ok));
         if (alive) setMine(ok);
       } catch {
         // sin conexión: no se muestra nada dudoso y se reintenta al volver a la pestaña
@@ -77,7 +77,7 @@ export default function Booking({ courts, today, daysAhead, open, fijosWeb, wa }
     setErr("");
     setBusy(true);
     try {
-      const r = await api<{ id: string; token: string }>("/api/reservas", "POST", { courtId: court.id, date, start: slot.start, name, phone, repeat });
+      const r = await api<{ id: string; token: string; pay?: string }>("/api/reservas", "POST", { courtId: court.id, date, start: slot.start, name, phone, repeat });
       try {
         localStorage.setItem("m10_name", name);
         localStorage.setItem("m10_phone", phone);
@@ -87,7 +87,8 @@ export default function Booking({ courts, today, daysAhead, open, fijosWeb, wa }
           : { id: r.id, token: r.token, label: `${court.name} · ${cap(fmtLong(date))} · ${hm(slot.start)}`, date, start: slot.start, courtId: court.id };
         localStorage.setItem("m10_mine", JSON.stringify([item, ...mine].slice(0, 5)));
       } catch {}
-      location.href = `/reserva/${r.id}?t=${r.token}&nuevo=1`;
+      // con seña: a pagar a Mercado Pago (vuelve solo a la página de la reserva)
+      location.href = r.pay ?? `/reserva/${r.id}?t=${r.token}&nuevo=1`;
     } catch (e) {
       setErr(errMsg(e));
       setBusy(false);
@@ -217,12 +218,20 @@ export default function Booking({ courts, today, daysAhead, open, fijosWeb, wa }
             <label htmlFor="p">Tu WhatsApp</label>
             <input id="p" type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Ej: 11 5555 0000" />
           </div>
+          {sena > 0 && (
+            <div className="sena-box">
+              <b>Seña de {money(sena)} con Mercado Pago</b>
+              <span>
+                {repeat ? "Se paga solo con el primer turno y se descuenta de ese turno." : `Se descuenta del precio: el resto${slot.price ? ` (${money(Math.max(0, slot.price - sena))})` : ""} se paga en el complejo.`} La seña no se devuelve si cancelás o no venís.
+              </span>
+            </div>
+          )}
           <p className="legal-note">
             Al reservar aceptás los <a href="/terminos" target="_blank" rel="noopener">Términos</a> y la{" "}
             <a href="/privacidad" target="_blank" rel="noopener">Política de privacidad</a>.
           </p>
           <button className="btn big" disabled={busy || name.trim().length < 3 || phone.replace(/\D/g, "").length < 10} onClick={reservar}>
-            {busy ? "Reservando…" : repeat ? "✅ Confirmar turno fijo" : "✅ Confirmar reserva"}
+            {busy ? (sena > 0 ? "Yendo a Mercado Pago…" : "Reservando…") : sena > 0 ? `💳 Pagar seña ${money(sena)} y reservar` : repeat ? "✅ Confirmar turno fijo" : "✅ Confirmar reserva"}
           </button>
         </div>
       )}

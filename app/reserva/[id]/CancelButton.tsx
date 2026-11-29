@@ -2,10 +2,11 @@
 import { useState } from "react";
 import { api, errMsg } from "@/lib/util";
 
-export default function CancelButton({ id, token }: { id: string; token: string }) {
+export default function CancelButton({ id, token, sena = 0 }: { id: string; token: string; sena?: number }) {
   const [busy, setBusy] = useState(false);
   async function cancel() {
-    if (!confirm("¿Seguro que querés cancelar el turno?")) return;
+    const msg = sena > 0 ? `¿Seguro que querés cancelar el turno? La seña de $${sena.toLocaleString("es-AR")} no se devuelve.` : "¿Seguro que querés cancelar el turno?";
+    if (!confirm(msg)) return;
     setBusy(true);
     try {
       await api(`/api/reservas/${id}`, "DELETE", { token });

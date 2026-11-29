@@ -49,6 +49,8 @@ export type Config = {
   cancelHours: number;
   open: boolean; // reservas online habilitadas
   fijosWeb: boolean; // los clientes pueden sacar turno fijo (todas las semanas) desde la web
+  senaOn: boolean; // pedir seña con Mercado Pago al reservar online
+  senaMonto: number; // monto de la seña en pesos
   logoV: number;
   coverV: number;
   photos: Photo[]; // fotos de las canchas que se ven en la web
@@ -68,7 +70,13 @@ export type Reserva = {
   price: number;
   token: string;
   createdAt: number;
+  /** Esperando que pague la seña: el horario queda tomado hasta "until" (ms). repeat = era un turno fijo. */
+  pending?: { until: number; repeat?: boolean; pay?: string };
+  sena?: Sena;
 };
+
+/** Seña cobrada por Mercado Pago */
+export type Sena = { amount: number; status: "pendiente" | "pagada" | "devuelta"; paymentId?: string };
 
 export type Fijo = {
   id: string;
@@ -83,9 +91,14 @@ export type Fijo = {
   web?: boolean; // lo sacó el cliente desde la web
   token?: string; // código secreto para que el cliente lo administre (solo los de la web)
   block?: boolean; // bloqueo semanal: ocupa el horario todas las semanas, sin precio ni caja (ej: una escuelita)
+  senaFirst?: Sena & { date: string }; // seña pagada al sacarlo por la web (vale para el primer turno)
 };
 
 /** Turno ya resuelto para un día (reserva o turno fijo) */
-export type Booking = { id: string; courtId: string; start: number; dur: number; name: string; phone: string; origin: Origin; price: number; habitual?: Item[]; web?: boolean; block?: boolean };
+export type Booking = { id: string; courtId: string; start: number; dur: number; name: string; phone: string; origin: Origin; price: number; habitual?: Item[]; web?: boolean; block?: boolean;
+  /** hasta cuándo está retenido esperando el pago de la seña (solo reservas web sin pagar) */
+  pendingUntil?: number;
+  sena?: Sena;
+};
 
 export type LastBooking = { name: string; date: string; start: number; at: number };

@@ -3,6 +3,7 @@ import Login from "./Login";
 import { getAuth, getRole } from "@/lib/auth";
 import { getProducts, getSite } from "@/lib/data";
 import { VAPID_PUBLIC } from "@/lib/push";
+import { mpReady } from "@/lib/mp";
 import { addDays, isValidDate, todayStr } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +30,7 @@ export default async function PanelPage({ searchParams }: { searchParams: Promis
       role={role}
       hasStaff={admin && !!auth?.staff}
       vapidKey={VAPID_PUBLIC}
+      mpReady={mpReady}
       />
     </>
   );

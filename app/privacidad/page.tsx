@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Contacto, LegalPage, titular } from "../_legal/Legal";
 import { getSiteCached } from "@/lib/site";
+import { mpReady } from "@/lib/mp";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Política de privacidad", alternates: { canonical: "/privacidad" } };
@@ -31,7 +32,14 @@ export default async function Privacidad() {
         <li><b>Número de WhatsApp.</b></li>
         <li>Los datos del turno: cancha, día y horario.</li>
       </ul>
-      <p>No pedimos documento, dirección, email ni datos de pago.</p>
+      {c.senaOn && mpReady ? (
+        <p>
+          No pedimos documento, dirección ni email. Si pagás una seña, el pago lo hacés en Mercado Pago: tus datos de pago los maneja Mercado Pago, según
+          su propia política de privacidad, y nosotros solo guardamos el número de operación, el monto y si se aprobó.
+        </p>
+      ) : (
+        <p>No pedimos documento, dirección, email ni datos de pago.</p>
+      )}
 
       <h2>3. Para qué los usamos</h2>
       <ul>
@@ -44,7 +52,7 @@ export default async function Privacidad() {
       <h2>4. Con quién se comparten</h2>
       <p>
         Tus datos solo los ve el personal del complejo que administra las reservas. No se comparten con terceros, salvo con los
-        proveedores técnicos que alojan este sitio y su base de datos (Vercel y Upstash), que pueden guardarlos en servidores
+        proveedores técnicos que alojan este sitio y su base de datos (Vercel y Upstash){c.senaOn && mpReady ? " y con Mercado Pago, que procesa el pago de la seña" : ""}, que pueden guardarlos en servidores
         fuera de la Argentina y solo los procesan para que el sitio funcione. También podrían entregarse a una autoridad si una
         ley o un juez lo exige.
       </p>

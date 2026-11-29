@@ -1,5 +1,5 @@
 import { handle, ok, str } from "@/lib/api";
-import { findFijo, findReserva } from "@/lib/data";
+import { fijoDeReserva, findFijo, findReserva } from "@/lib/data";
 import { minutesUntil } from "@/lib/time";
 
 /**
@@ -11,6 +11,7 @@ export async function POST(req: Request) {
   try {
     const b = await req.json().catch(() => ({}));
     const items = (Array.isArray(b.items) ? b.items : []).slice(0, 5) as Record<string, unknown>[];
+    const moved: Record<string, string> = {};
     const found = await Promise.all(
       items.map(async (it) => {
         const id = str(it?.id, 40);
@@ -21,11 +22,19 @@ export async function POST(req: Request) {
           return f && f.token === token ? f.id : null;
         }
         const r = id ? await findReserva(id) : null;
-        if (!r || r.token !== token) return null;
+        if (!r) {
+          // un turno fijo con seña: la reserva provisoria pasó a ser el fijo (con el mismo código)
+          const fid = id ? await fijoDeReserva(id) : null;
+          const f = fid ? await findFijo(fid) : null;
+          if (f && f.token === token) moved[id] = f.id;
+          return f && f.token === token ? f.id : null;
+        }
+        if (r.token !== token) return null;
+        if (r.pending && (r.pending.until <= Date.now() || r.sena?.status === "devuelta")) return null;
         return minutesUntil(r.date, r.start + r.dur) > 0 ? r.id : null;
       }),
     );
-    return ok({ ids: found.filter(Boolean) });
+    return ok({ ids: found.filter(Boolean), moved });
   } catch (e) {
     return handle(e);
   }
