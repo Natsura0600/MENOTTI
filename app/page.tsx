@@ -134,7 +134,8 @@ export default async function Home() {
             <Link href="/terminos">Términos y condiciones</Link> · <Link href="/privacidad">Política de privacidad</Link>
           </p>
           <p className="credit">
-            Sitio desarrollado por <b>CO Soluciones</b>
+            Sitio desarrollado por{" "}
+            <a href="https://cosoluciones.vercel.app" target="_blank" rel="noopener">CO Soluciones</a>
           </p>
         </div>
       </footer>
