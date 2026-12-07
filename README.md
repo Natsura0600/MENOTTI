@@ -18,6 +18,8 @@ Web pública + reservas online + panel del complejo (agenda, caja, fotos, avisos
 | `AUTH_SECRET` | Clave de sesiones (si falta, se genera sola y queda en la base) | No |
 | `GOOGLE_SITE_VERIFICATION` | Verificar el sitio en Google Search Console | No |
 | `KV_DEBUG` | Con `1`, escribe en el log cada comando que va a la base (para medir consumo) | No |
+| `MP_ACCESS_TOKEN` | Access Token de producción de Mercado Pago (cobro de la seña). Cargar como Sensitive | Para cobrar seña |
+| `MP_WEBHOOK_SECRET` | Clave secreta de Webhooks de Mercado Pago (verifica los avisos de pago) | Para cobrar seña |
 
 ## Usuarios del panel (`/panel`)
 - **Dueño**: ve todo. Crea la contraseña la primera vez que entra.
